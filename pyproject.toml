@@ -1,0 +1,10 @@
+[project]
+name = "emad-viva-storebot"
+version = "1.0.0"
+description = "EMAD x VIVA StoreBot - Telegram VPN store (Aiogram 3, Telegram Stars, PasarGuard/EMAD panel)"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
