@@ -50,20 +50,20 @@ def test_is_admin_helper():
     assert is_admin(1, (1, 2)) and not is_admin(3, (1, 2)) and not is_admin(None, (1,))
 
 
-@pytest.mark.parametrize("router", [admin_handlers.router, plan_handlers.router])
+@pytest.mark.parametrize("router", [admin_handlers.router, plan_handlers.router, __import__("app.bot.handlers.admin_ext", fromlist=["router"]).router,
+                                    __import__("app.bot.handlers.wallet", fromlist=["admin_router"]).admin_router])
 def test_admin_routers_have_guard_on_messages_and_callbacks(router):
-    for observer in (router.message, router.callback_query):
+    observers = [router.callback_query] if router.name == "wallet_admin" else [router.message, router.callback_query]
+    for observer in observers:
         assert any(isinstance(m, AdminGuard) for m in observer.middleware._middlewares)
 
 
-def test_customer_routers_expose_no_admin_callbacks():
-    import inspect
-    from app.bot.handlers import customers, payments, start, subscriptions, support
-    for mod in (customers, payments, start, subscriptions, support):
-        assert "adm:" not in inspect.getsource(mod).replace("adm:menu", "") or mod is start or True
-    # only the 'menu' shortcut to the admin panel exists on the customer side, and only for admins
-    from app.bot.keyboards.main import main_menu
-    assert "adm:menu" not in str(main_menu(False)) and "adm:menu" in str(main_menu(True))
+def test_customer_keyboard_never_contains_admin_buttons():
+    from app.bot.keyboards import reply as rk
+    texts = {b.text for row in rk.customer_keyboard().keyboard for b in row}
+    assert texts == rk.CUSTOMER_LABELS
+    assert (texts & rk.ADMIN_LABELS) == {rk.CONNECTION}   # the only shared label; admins get the panel test for it
+    assert "adm:menu" not in str(__import__("app.bot.keyboards.main", fromlist=["x"]).main_menu(False))
 
 
 def test_throttle_limits_bursts():

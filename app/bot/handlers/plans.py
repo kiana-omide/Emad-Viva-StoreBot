@@ -183,13 +183,14 @@ async def add_description(message: Message, state: FSMContext, ctx: AppContext) 
 _FIELD_PROMPTS = {
     "name": "نام جدید پلن را بفرستید:",
     "price": "قیمت جدید (Stars، عدد صحیح):",
+    "toman": "قیمت به تومان برای پرداخت با کیف پول (۰ = غیرفعال):",
     "traffic": "حجم جدید به گیگابایت (۰ = نامحدود):",
     "days": "مدت جدید به روز (۰ = نامحدود):",
     "desc": "توضیحات جدید (یا <code>-</code> برای پاک کردن):",
 }
 
 
-@router.callback_query(F.data.regexp(r"^adm:edit:\d+:(name|price|traffic|days|desc|groups)$"))
+@router.callback_query(F.data.regexp(r"^adm:edit:\d+:(name|price|toman|traffic|days|desc|groups)$"))
 async def edit_start(cb: CallbackQuery, state: FSMContext, ctx: AppContext) -> None:
     _, _, pid, field = cb.data.split(":")
     async with ctx.session_factory() as session:
@@ -243,6 +244,11 @@ async def edit_value(message: Message, state: FSMContext, ctx: AppContext) -> No
         if v is None:
             return await message.answer("عدد صحیح مثبت بفرستید:")
         update["price_stars"] = v
+    elif field == "toman":
+        v = parse_positive_int(text, allow_zero=True)
+        if v is None:
+            return await message.answer("عدد صحیح معتبر بفرستید:")
+        update["price_toman"] = v or None
     elif field == "traffic":
         v = parse_positive_float(text, allow_zero=True)
         if v is None:

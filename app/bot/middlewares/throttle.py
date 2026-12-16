@@ -38,7 +38,8 @@ class ThrottleMiddleware(BaseMiddleware):
             await event.answer("⏳ لطفاً کمی آهسته‌تر.", show_alert=False)
         elif isinstance(event, Message):
             now = time.monotonic()
-            if now - self._warned.get(user.id, 0) > 10:
+            last = self._warned.get(user.id)
+            if last is None or now - last > 10:
                 self._warned[user.id] = now
                 await event.answer("⏳ درخواست‌های شما زیاد است؛ چند ثانیه صبر کنید.")
         return None

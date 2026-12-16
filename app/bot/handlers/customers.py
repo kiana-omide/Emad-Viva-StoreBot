@@ -28,7 +28,7 @@ def plan_card(plan: Plan, group_names: dict[int, str], available: bool) -> str:
         f"┌──────────────────────┐\n<b>{esc(plan.name)}</b>\n"
         f"حجم: {fmt_traffic(plan.traffic_gb)}\n"
         f"مدت: {fmt_duration(plan.duration_days)}\n"
-        f"قیمت: {fmt_price(plan.price_stars)}\n"
+        f"قیمت: {fmt_price(plan.price_stars)}" + (f" | {plan.price_toman:,} تومان" if plan.price_toman else "") + "\n"
         f"گروه EMAD: {esc(groups)}\n"
         f"وضعیت: {'موجود ✅' if available else 'ناموجود ⛔'}\n"
         f"└──────────────────────┘{desc}"
@@ -63,7 +63,7 @@ async def plan_view(cb: CallbackQuery, ctx: AppContext) -> None:
     if is_admin(cb.from_user.id, ctx.settings.admin_ids):
         enabled, maintenance = True, False
     names = await ctx.groups.names()
-    await show(cb, plan_card(plan, names, enabled and not maintenance), plan_detail(plan.id))
+    await show(cb, plan_card(plan, names, enabled and not maintenance), plan_detail(plan.id, bool(plan.price_toman)))
 
 
 @router.callback_query(F.data.regexp(r"^buy:\d+$"))

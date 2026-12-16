@@ -28,6 +28,7 @@ class PanelUser:
     data_limit: int
     expire: str | None
     note: str
+    used_traffic: int = 0
 
 
 def traffic_bytes(traffic_gb: float) -> int:
@@ -64,6 +65,7 @@ def parse_user(data: dict) -> PanelUser:
         data_limit=int(data.get("data_limit") or 0),
         expire=(str(data["expire"]) if data.get("expire") else None),
         note=str(data.get("note") or ""),
+        used_traffic=int(data.get("used_traffic") or 0),
     )
 
 

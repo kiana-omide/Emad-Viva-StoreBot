@@ -93,23 +93,28 @@ def plan_snapshot(plan: Plan) -> dict:
         "traffic_gb": plan.traffic_gb,
         "duration_days": plan.duration_days,
         "price_stars": plan.price_stars,
+        "price_toman": plan.price_toman,
         "panel_group_ids": list(plan.panel_group_ids or []),
     }
 
 
 # ---------- orders ----------
-async def create_order(session: AsyncSession, telegram_user_id: int, plan: Plan) -> Order:
+async def create_order(session: AsyncSession, telegram_user_id: int, plan: Plan, *, payment_method: str = "stars",
+                       amount: int | None = None, currency: str = "XTR", eligible_amount_toman: int | None = None,
+                       status: str = OrderStatus.PENDING, snapshot: dict | None = None, public_id: str | None = None) -> Order:
     for _ in range(5):
-        public_id = new_public_order_id()
+        pid = public_id or new_public_order_id()
         order = Order(
-            public_order_id=public_id,
+            public_order_id=pid,
             telegram_user_id=telegram_user_id,
             plan_id=plan.id,
-            plan_snapshot=plan_snapshot(plan),
-            amount=plan.price_stars,
-            currency="XTR",
-            invoice_payload=make_invoice_payload(public_id),
-            status=OrderStatus.PENDING,
+            plan_snapshot=snapshot or plan_snapshot(plan),
+            amount=plan.price_stars if amount is None else amount,
+            currency=currency,
+            invoice_payload=make_invoice_payload(pid),
+            status=status,
+            payment_method=payment_method,
+            eligible_amount_toman=eligible_amount_toman,
         )
         try:
             async with session.begin_nested():
@@ -236,3 +241,21 @@ async def sales_report(session: AsyncSession) -> dict:
         total, cnt = (await session.execute(stmt)).one()
         out["revenue"][label] = (int(total), int(cnt))
     return out
+
+
+# ---------- customers (extended) ----------
+from app.database.models import Customer as _Customer  # noqa: E402
+
+
+async def get_customer(session: AsyncSession, telegram_id: int):
+    return (await session.execute(select(_Customer).where(_Customer.telegram_id == telegram_id))).scalar_one_or_none()
+
+
+async def count_customers(session: AsyncSession) -> int:
+    return (await session.execute(select(func.count(_Customer.id)))).scalar_one()
+
+
+async def audit(session: AsyncSession, actor_id: int, action: str, detail: str | None = None) -> None:
+    from app.database.models import AuditLog
+    session.add(AuditLog(actor_id=actor_id, action=action[:64], detail=(detail or "")[:500]))
+    await session.flush()

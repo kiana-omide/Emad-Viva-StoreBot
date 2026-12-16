@@ -81,3 +81,14 @@ class Notifier:
         except TelegramAPIError as exc:
             log.warning("sending subscription failed: %s", type(exc).__name__)
             return False
+
+    async def send_referral_reward(self, user_id: int, purchase: int, reward: int, balance: int) -> None:
+        text = (
+            "💰 <b>پاداش دعوت دوستان</b>\n\n🎉 یکی از دوستان شما با لینک دعوتتان سرویس خریداری کرد!\n\n"
+            f"💸 مبلغ خرید: {purchase:,} تومان\n🎁 پاداش شما: {reward:,} تومان\n"
+            f"💰 موجودی جدید کیف پول: {balance:,} تومان\n\nمتشکریم که VIVA را به دوستانتان معرفی می‌کنید! 💛"
+        )
+        try:
+            await safe_call(lambda: self._bot.send_message(user_id, text, parse_mode="HTML"))
+        except TelegramAPIError:
+            pass

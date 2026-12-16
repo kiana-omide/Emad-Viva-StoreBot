@@ -9,14 +9,16 @@ import pytest
 import pytest_asyncio
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import AnswerPreCheckoutQuery, GetMe, RefundStarPayment, SendInvoice, SendMessage, TelegramMethod
-from aiogram.types import Chat, Message, User
+from aiogram.methods import AnswerPreCheckoutQuery, GetChat, GetChatMember, GetMe, RefundStarPayment, SendInvoice, SendMessage, SendPhoto, TelegramMethod
+from aiogram.types import Chat, ChatMemberAdministrator, ChatMemberLeft, ChatMemberMember, ChatMemberRestricted, Message, User
 
 from app.config.settings import Settings
 from app.context import AppContext
 from app.database import repositories as repo
 from app.database.engine import make_engine, make_session_factory, run_migrations
 from app.services.group_service import GroupService
+from app.services.membership_service import MembershipService
+from app.services.referral_service import ReferralService
 from app.services.notification_service import Notifier
 from app.services.order_service import OrderService
 from app.services.panel_auth import ApiKeyAuth
@@ -40,6 +42,23 @@ def make_env(db_url: str, **extra) -> dict:
     return env
 
 
+def _fill(cls, **given):
+    """Instantiate an aiogram type, defaulting every other required bool/int field (API grows over time)."""
+    for name, f in cls.model_fields.items():
+        if name in given or not f.is_required():
+            continue
+        ann = f.annotation
+        if ann is bool:
+            given[name] = False
+        elif ann is int:
+            given[name] = 0
+        elif getattr(ann, "__name__", "") == "AcceptedGiftTypes":
+            given[name] = _fill(ann)
+        elif getattr(ann, "__name__", "") == "datetime":
+            given[name] = datetime.now(timezone.utc)
+    return cls(**given)
+
+
 class MockSession(BaseSession):
     """Records Telegram Bot API calls instead of hitting the network."""
 
@@ -47,6 +66,10 @@ class MockSession(BaseSession):
         super().__init__()
         self.calls: list[TelegramMethod] = []
         self.fail_send_message = False
+        self.member_status: dict[int, str] = {}      # user_id -> creator|administrator|member|restricted_in|restricted_out|left|kicked
+        self.default_member_status = "left"
+        self.chat_member_error = False
+        self.bot_is_admin = True
         self._ids = itertools.count(1)
 
     async def close(self): ...
@@ -60,7 +83,28 @@ class MockSession(BaseSession):
             raise TelegramNetworkError(method=method, message="simulated network failure")
         if isinstance(method, GetMe):
             return User(id=42, is_bot=True, first_name="Viva", username="viva_vpn_Ibot")
-        if isinstance(method, (SendMessage, SendInvoice)):
+        if isinstance(method, GetChatMember):
+            from aiogram.exceptions import TelegramBadRequest
+            if self.chat_member_error:
+                raise TelegramBadRequest(method=method, message="Bad Request: chat not found")
+            u = User(id=method.user_id, is_bot=False, first_name="x")
+            if method.user_id == 42:
+                return _fill(ChatMemberAdministrator, user=u) if self.bot_is_admin else ChatMemberMember(user=u)
+            st = self.member_status.get(method.user_id, self.default_member_status)
+            if st == "member":
+                return ChatMemberMember(user=u)
+            if st == "administrator":
+                return _fill(ChatMemberAdministrator, user=u)
+            if st in ("restricted_in", "restricted_out"):
+                return _fill(ChatMemberRestricted, user=u, is_member=(st == "restricted_in"))
+            from aiogram.types import ChatMemberBanned
+            if st == "kicked":
+                return ChatMemberBanned(user=u, until_date=datetime.now(timezone.utc))
+            return ChatMemberLeft(user=u)
+        if isinstance(method, GetChat):
+            from aiogram.types import ChatFullInfo
+            return _fill(ChatFullInfo, id=-1001, type="channel", title="VIVA", username="Viva_VPN_iran")
+        if isinstance(method, (SendMessage, SendInvoice, SendPhoto)):
             return Message(message_id=next(self._ids), date=datetime.now(timezone.utc), chat=Chat(id=1, type="private"))
         return True
 
@@ -147,14 +191,21 @@ async def ctx(tmp_path, panel_fake):
     notifier = Notifier(bot, settings.admin_ids)
     users = UserService(panel)
     orders = OrderService(sf)
-    subs = SubscriptionService(sf, users, "https://panel.test", SecretBox(None), notifier, settings.max_delivery_attempts)
+    referral = ReferralService(sf, notifier)
+    subs = SubscriptionService(sf, users, "https://panel.test", SecretBox(None), notifier, settings.max_delivery_attempts, referral=referral)
     c = AppContext(settings=settings, engine=engine, session_factory=sf, panel=panel, groups=GroupService(panel), users=users,
-                   orders=orders, payments=PaymentService(sf), subscriptions=subs, notifier=notifier)
-    c.worker = RetryWorker(sf, subs, orders, settings.max_delivery_attempts)
+                   orders=orders, payments=PaymentService(sf), subscriptions=subs, notifier=notifier,
+                   membership=MembershipService(bot, sf, "https://t.me/Viva_VPN_iran"), referral=referral, bot_username="viva_vpn_Ibot")
+    c.worker = RetryWorker(sf, subs, orders, settings.max_delivery_attempts, referral=referral)
     c.bot, c.tg = bot, session  # type: ignore[attr-defined]
     yield c
     await panel.close()
     await engine.dispose()
+
+
+async def enable_membership(ctx: AppContext, on: bool = True):
+    async with ctx.session_factory() as s, s.begin():
+        await repo.set_setting(s, "required_membership_enabled", "1" if on else "0")
 
 
 async def open_store(ctx: AppContext):
@@ -179,3 +230,21 @@ async def make_paid_order(ctx: AppContext, plan=None, user_id: int = CUSTOMER, c
                                                        currency="XTR", total_amount=order.amount, charge_id=charge)
     assert res.status == "new"
     return order
+
+
+_DP: dict = {}
+
+
+@pytest.fixture
+def dp(ctx):
+    """One real dispatcher per process (routers attach once); the per-test ctx is rebound."""
+    from app.bot.dispatcher import build_dispatcher
+    if "dp" not in _DP:
+        _DP["dp"] = build_dispatcher(ctx)
+        throttle = next(m for m in _DP["dp"].message.outer_middleware._middlewares if m.__class__.__name__ == "ThrottleMiddleware")
+        _DP["throttle"] = throttle
+    d = _DP["dp"]
+    d.workflow_data["ctx"] = ctx
+    _DP["throttle"]._hits.clear()
+    _DP["throttle"]._warned.clear()
+    return d

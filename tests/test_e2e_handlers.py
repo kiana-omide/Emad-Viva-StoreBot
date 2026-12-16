@@ -6,40 +6,22 @@ from aiogram import Dispatcher
 from aiogram.methods import AnswerPreCheckoutQuery, SendInvoice, SendMessage
 from aiogram.types import CallbackQuery, Chat, Message, PreCheckoutQuery, SuccessfulPayment, Update, User
 
-from app.bot.dispatcher import build_dispatcher
 from app.database import repositories as repo
 from tests.conftest import ADMINS, CUSTOMER, make_plan, open_store
 
-_dp_cache: dict = {}
-
-
-@pytest.fixture
-def dp(ctx):
-    # routers can attach to one dispatcher only; build once per process, rebind ctx per test
-    if "dp" not in _dp_cache:
-        _dp_cache["dp"] = build_dispatcher(ctx)
-    d = _dp_cache["dp"]
-    d["ctx"] = ctx
-    d.workflow_data["ctx"] = ctx
-    return d
-
-
-def _user(uid):
-    return User(id=uid, is_bot=False, first_name="T", username=f"u{uid}")
+from tests.tgutil import cb as _cb0, msg as _msg0, pre as _pre0
 
 
 def _msg(uid, text=None, sp=None, mid=1):
-    return Update(update_id=mid, message=Message(message_id=mid, date=datetime.now(timezone.utc), chat=Chat(id=uid, type="private"),
-                                                 from_user=_user(uid), text=text, successful_payment=sp))
+    return _msg0(uid, text, sp)
 
 
 def _cb(uid, data, mid=100):
-    m = Message(message_id=5, date=datetime.now(timezone.utc), chat=Chat(id=uid, type="private"), from_user=User(id=42, is_bot=True, first_name="b"), text="x")
-    return Update(update_id=mid, callback_query=CallbackQuery(id=f"cb{mid}", from_user=_user(uid), chat_instance="ci", data=data, message=m))
+    return _cb0(uid, data)
 
 
 def _pre(uid, payload, amount, cur="XTR", mid=300):
-    return Update(update_id=mid, pre_checkout_query=PreCheckoutQuery(id=f"pq{mid}", from_user=_user(uid), currency=cur, total_amount=amount, invoice_payload=payload))
+    return _pre0(uid, payload, amount, cur)
 
 
 async def test_full_purchase_flow_through_handlers(ctx, dp, panel_fake):
@@ -48,7 +30,7 @@ async def test_full_purchase_flow_through_handlers(ctx, dp, panel_fake):
     bot, tg = ctx.bot, ctx.tg
 
     await dp.feed_update(bot, _msg(CUSTOMER, "/start"))
-    assert any("خوش آمدید" in c.text for c in tg.sent(SendMessage))
+    assert any("Viva VPN" in c.text and c.reply_markup is not None for c in tg.sent(SendMessage))
 
     await dp.feed_update(bot, _cb(CUSTOMER, "buy", 101))
     await dp.feed_update(bot, _cb(CUSTOMER, f"plan:{plan.id}", 102))

@@ -13,9 +13,11 @@ def plans_for_customer(plans: list[Plan]) -> M:
     return M(inline_keyboard=rows)
 
 
-def plan_detail(plan_id: int) -> M:
-    return M(inline_keyboard=[
-        [B(text="✅ خرید این اشتراک", callback_data=f"buy:{plan_id}")],
+def plan_detail(plan_id: int, wallet: bool = False) -> M:
+    rows = [[B(text="⭐ خرید با Telegram Stars", callback_data=f"buy:{plan_id}")]]
+    if wallet:
+        rows.append([B(text="💰 پرداخت با کیف پول", callback_data=f"wpay:{plan_id}")])
+    return M(inline_keyboard=rows + [
         [B(text="⬅️ بازگشت به پلن‌ها", callback_data="buy")],
     ])
 

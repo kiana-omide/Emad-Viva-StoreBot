@@ -15,7 +15,10 @@ from app.config.settings import ConfigError, Settings
 from app.context import AppContext
 from app.database import repositories as repo
 from app.database.engine import make_engine, make_session_factory, run_migrations
+from app.bot.commands import setup_all
 from app.services.group_service import GroupService
+from app.services.membership_service import MembershipService
+from app.services.referral_service import ReferralService
 from app.services.notification_service import Notifier
 from app.services.order_service import OrderService
 from app.services.panel_auth import ApiKeyAuth
@@ -37,12 +40,14 @@ def build_context(settings: Settings, bot: Bot) -> AppContext:
     notifier = Notifier(bot, settings.admin_ids)
     users = UserService(panel)
     orders = OrderService(sf)
-    subs = SubscriptionService(sf, users, settings.panel_url, SecretBox(settings.fernet_key), notifier, settings.max_delivery_attempts)
+    referral = ReferralService(sf, notifier)
+    subs = SubscriptionService(sf, users, settings.panel_url, SecretBox(settings.fernet_key), notifier, settings.max_delivery_attempts, referral=referral)
     ctx = AppContext(
         settings=settings, engine=engine, session_factory=sf, panel=panel, groups=GroupService(panel), users=users,
         orders=orders, payments=PaymentService(sf), subscriptions=subs, notifier=notifier,
+        membership=MembershipService(bot, sf, settings.public_channel_url), referral=referral, bot_username=settings.public_bot_username,
     )
-    ctx.worker = RetryWorker(sf, subs, orders, settings.max_delivery_attempts)
+    ctx.worker = RetryWorker(sf, subs, orders, settings.max_delivery_attempts, referral=referral)
     return ctx
 
 
@@ -61,11 +66,16 @@ async def run() -> None:
         log.info("telegram bot authenticated username=%s", me.username)
         await run_migrations(settings.database_url)
         ctx = build_context(settings, bot)
+        ctx.bot_username = me.username or settings.public_bot_username   # real username from getMe, never hardcoded
+        ctx.membership.alert_cb = ctx.notifier.notify_admins
         async with ctx.session_factory() as session, session.begin():
             await repo.sync_admins(session, settings.admin_ids)
         if not settings.api_key_format_ok:
             log.warning("EMAD_API_KEY does not look like pg_key_<uuid>; panel calls will probably be rejected")
-        await bot.set_my_commands([BotCommand(command="start", description="منوی اصلی"), BotCommand(command="paysupport", description="پشتیبانی پرداخت")])
+        try:
+            await setup_all(bot, settings.admin_ids)   # setMyCommands + MenuButtonCommands + admin scope
+        except Exception:
+            log.exception("could not configure the Telegram command menu (continuing)")
         await bot.delete_webhook(drop_pending_updates=False)  # long polling must not coexist with a webhook
         ctx.worker.start()
         dp = build_dispatcher(ctx)

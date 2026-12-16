@@ -45,6 +45,18 @@ class Customer(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+    # --- referral / membership / wallet / restrictions (migration 0002) ---
+    referral_code: Mapped[str | None] = mapped_column(String(32), unique=True)
+    referred_by_user_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
+    referred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    membership_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    membership_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    pending_referral_code: Mapped[str | None] = mapped_column(String(64))
+    is_banned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    ban_reason: Mapped[str | None] = mapped_column(String(200))
+    trial_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    wallet_balance: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)  # Toman
+    referral_recovery_due: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)  # Toman
 
 
 class Plan(Base):
@@ -55,6 +67,7 @@ class Plan(Base):
     traffic_gb: Mapped[float] = mapped_column(Float, nullable=False)  # 0 = unlimited
     duration_days: Mapped[int] = mapped_column(Integer, nullable=False)  # 0 = unlimited
     price_stars: Mapped[int] = mapped_column(Integer, nullable=False)
+    price_toman: Mapped[int | None] = mapped_column(Integer)  # optional: enables wallet payment
     panel_group_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -79,6 +92,8 @@ class Order(Base):
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # delivery bookkeeping (retry mechanism)
+    payment_method: Mapped[str] = mapped_column(String(16), default="stars", nullable=False)  # stars|wallet|trial
+    eligible_amount_toman: Mapped[int | None] = mapped_column(BigInteger)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_error: Mapped[str | None] = mapped_column(String(500))
     next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -130,3 +145,59 @@ class PaymentEvent(Base):
     processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (UniqueConstraint("telegram_payment_charge_id", "event_type", name="uq_payment_event"),)
+
+
+class WalletTransaction(Base):
+    __tablename__ = "wallet_transactions"
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    amount: Mapped[int] = mapped_column(BigInteger, nullable=False)  # signed, Toman
+    balance_after: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    reference: Mapped[str | None] = mapped_column(String(64))
+    idempotency_key: Mapped[str] = mapped_column(String(96), unique=True, nullable=False)
+    note: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ReferralCommission(Base):
+    __tablename__ = "referral_commissions"
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    referrer_telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    referred_telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), unique=True, nullable=False)
+    purchase_type: Mapped[str] = mapped_column(String(16), default="purchase", nullable=False)
+    eligible_amount_toman: Mapped[int | None] = mapped_column(BigInteger)
+    commission_percent: Mapped[int | None] = mapped_column(Integer)
+    commission_amount_toman: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    recovered_toman: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)  # withheld to repay earlier reversals
+    reversed_toman: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="PENDING", nullable=False)
+    wallet_transaction_id: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    credited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reversed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reversal_reason: Mapped[str | None] = mapped_column(String(200))
+    note: Mapped[str | None] = mapped_column(String(200))
+
+
+class Topup(Base):
+    __tablename__ = "topups"
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    public_id: Mapped[str] = mapped_column(String(24), unique=True, nullable=False)
+    telegram_user_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    amount_toman: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="awaiting_receipt", nullable=False)
+    receipt_file_id: Mapped[str | None] = mapped_column(String(256))
+    reviewed_by: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    actor_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    detail: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

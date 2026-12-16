@@ -27,13 +27,7 @@ router = Router(name="admin")
 router.message.middleware(AdminGuard())
 router.callback_query.middleware(AdminGuard())
 
-SETTING_KEYS = {
-    "support_url": ("لینک پشتیبانی (https://… یا t.me/…)", True),
-    "channel_url": ("لینک کانال عمومی", True),
-    "store_description": ("توضیحات فروشگاه", False),
-    "welcome_message": ("پیام خوش‌آمد (HTML ساده مجاز)", False),
-    "rules_text": ("متن قوانین (HTML ساده مجاز)", False),
-}
+from app.bot.setting_specs import KEY_RE, SPECS, validate  # noqa: E402
 
 _PANEL_HINTS = {
     "auth": "کلید API توسط پنل رد شد. کلید جدید در بخش «API Keys» پنل بسازید و EMAD_API_KEY را در Railway عوض کنید.",
@@ -50,6 +44,10 @@ def _hint(exc: PanelError) -> str:
 @router.message(Command("admin"))
 async def admin_cmd(message: Message, state: FSMContext, ctx: AppContext) -> None:
     await state.clear()
+    from app.bot.keyboards.reply import admin_keyboard
+    from app.bot.commands import setup_admin_commands
+    await setup_admin_commands(message.bot, message.from_user.id)
+    await message.answer("⚙️ <b>پنل مدیریت VIVA</b>\nاز کیبورد مدیریت یک بخش را انتخاب کنید 👇", reply_markup=admin_keyboard(), parse_mode="HTML")
     await message.answer(await _admin_header(ctx), reply_markup=kb.admin_menu(), parse_mode="HTML")
 
 
@@ -219,6 +217,8 @@ async def refund_do(cb: CallbackQuery, ctx: AppContext, bot: Bot) -> None:
             o.status = OrderStatus.DELIVERY_FAILED
         log.warning("refund failed order=%s error=%s", pid, type(exc).__name__)
         return await cb.answer("بازپرداخت توسط تلگرام انجام نشد.", show_alert=True)
+    if ctx.referral:
+        await ctx.referral.reverse_for_order(order.id, "stars refund")
     await cb.answer("بازپرداخت انجام شد ✅", show_alert=True)
     try:
         await bot.send_message(uid, f"↩️ Stars سفارش <code>{esc(pid)}</code> به شما بازگردانده شد.", parse_mode="HTML")
@@ -241,6 +241,12 @@ async def report(cb: CallbackQuery, ctx: AppContext) -> None:
 
 
 # ---------------- links & texts ----------------
+async def _welcome_on(ctx: AppContext) -> bool:
+    from app.services import settings_service as cfg
+    async with ctx.session_factory() as session:
+        return await cfg.get_bool(session, "welcome_enabled")
+
+
 @router.callback_query(F.data == "adm:links")
 async def links(cb: CallbackQuery, ctx: AppContext, state: FSMContext) -> None:
     await state.clear()
@@ -252,15 +258,15 @@ async def links(cb: CallbackQuery, ctx: AppContext, state: FSMContext) -> None:
         f"پشتیبانی: {esc(s.get('support_url') or ctx.settings.support_url or '—')}\n"
         f"ربات: @{esc(ctx.settings.public_bot_username)}"
     )
-    await show(cb, text, kb.links_menu())
+    await show(cb, text, kb.links_menu(await _welcome_on(ctx)))
 
 
-@router.callback_query(F.data.regexp(r"^adm:set:(support_url|channel_url|store_description|welcome_message|rules_text)$"))
+@router.callback_query(F.data.regexp(rf"^adm:set:({KEY_RE})$"))
 async def set_ask(cb: CallbackQuery, state: FSMContext) -> None:
     key = cb.data.split(":")[2]
     await state.set_state(AdminInput.setting_value)
     await state.update_data(key=key)
-    await show(cb, f"✏️ {SETTING_KEYS[key][0]}\nمقدار جدید را بفرستید (برای پاک کردن/بازگشت به پیش‌فرض: <code>-</code>)", kb.to_admin())
+    await show(cb, f"✏️ {SPECS[key][0]}\nمقدار جدید را بفرستید (برای پاک کردن/بازگشت به پیش‌فرض: <code>-</code>)", kb.to_admin())
 
 
 @router.message(StateFilter(AdminInput.setting_value), F.text)
@@ -269,12 +275,22 @@ async def set_value(message: Message, state: FSMContext, ctx: AppContext) -> Non
     value = message.text.strip()
     if value == "-":
         value = ""
-    elif SETTING_KEYS[key][1] and not is_http_url(value):
-        return await message.answer("لینک باید با https:// یا http:// شروع شود. دوباره بفرستید:")
+    else:
+        ok, value = validate(key, value)
+        if ok and SPECS[key][1] == "groups":
+            try:
+                missing = await ctx.groups.missing_ids([int(x) for x in value.split(",")])
+            except PanelError:
+                return await message.answer("❌ دریافت گروه‌ها از EMAD ممکن نشد؛ بعداً تلاش کنید.")
+            if missing:
+                return await message.answer(f"این گروه‌ها در EMAD نیستند یا غیرفعال‌اند: {missing}")
+        if not ok:
+            return await message.answer("مقدار نامعتبر است. دوباره بفرستید (یا /cancel):")
     async with ctx.session_factory() as session, session.begin():
         await repo.set_setting(session, key, value)
+        await repo.audit(session, message.from_user.id, f"setting:{key}", "cleared" if not value else value[:80])
     await state.clear()
-    await message.answer("✅ ذخیره شد.", reply_markup=kb.links_menu())
+    await message.answer("✅ ذخیره شد.", reply_markup=kb.to_admin())
 
 
 # ---------------- sales state ----------------

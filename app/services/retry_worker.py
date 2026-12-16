@@ -21,12 +21,14 @@ class RetryWorker:
         orders: OrderService,
         max_attempts: int,
         interval: float = 30.0,
+        referral=None,
     ):
         self._sf = session_factory
         self._subs = subscriptions
         self._orders = orders
         self._max = max_attempts
         self._interval = interval
+        self._referral = referral
         self._task: asyncio.Task | None = None
 
     def start(self) -> None:
@@ -54,6 +56,8 @@ class RetryWorker:
             if await self._subs.notify_subscription(sub_id):
                 stats["renotified"] += 1
         stats["cancelled"] = await self._orders.cancel_stale_pending()
+        if self._referral is not None:
+            stats["referral_reconciled"] = await self._referral.reconcile()
         return stats
 
     async def _run(self) -> None:

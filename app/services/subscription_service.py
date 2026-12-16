@@ -39,6 +39,7 @@ class SubscriptionService:
         secret_box: SecretBox,
         notifier,
         max_attempts: int = 12,
+        referral=None,
     ):
         self._sf = session_factory
         self._users = users
@@ -46,6 +47,7 @@ class SubscriptionService:
         self._box = secret_box
         self._notifier = notifier
         self._max_attempts = max_attempts
+        self._referral = referral
 
     def decrypt_url(self, sub: Subscription) -> str:
         return self._box.decrypt(sub.subscription_url)
@@ -87,6 +89,11 @@ class SubscriptionService:
             order.last_error = None
             order.next_retry_at = None
         await self.notify_subscription(existing.id)
+        if self._referral is not None:
+            try:
+                await self._referral.award_for_order(order_id)   # idempotent; reconciled by the worker if this fails
+            except Exception:
+                log.exception("referral award failed order=%s (will be reconciled)", public_id)
         return "delivered"
 
     async def _create_subscription(self, order_id: int, public_id: str, user_id: int, snapshot: dict) -> Subscription:

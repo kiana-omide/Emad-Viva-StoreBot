@@ -7,7 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.config.settings import Settings
 from app.services.group_service import GroupService
+from app.services.membership_service import MembershipService
 from app.services.notification_service import Notifier
+from app.services.referral_service import ReferralService
 from app.services.order_service import OrderService
 from app.services.panel_client import PanelClient
 from app.services.payment_service import PaymentService
@@ -28,4 +30,7 @@ class AppContext:
     payments: PaymentService
     subscriptions: SubscriptionService
     notifier: Notifier
+    membership: MembershipService | None = None
+    referral: ReferralService | None = None
+    bot_username: str = ""
     worker: RetryWorker | None = None

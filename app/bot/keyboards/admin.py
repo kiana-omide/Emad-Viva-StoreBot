@@ -33,7 +33,7 @@ def plan_admin_detail(plan: Plan) -> M:
     pid = plan.id
     return M(inline_keyboard=[
         [B(text="🔴 غیرفعال کردن" if plan.is_active else "🟢 فعال کردن", callback_data=f"adm:plan_toggle:{pid}")],
-        [B(text="✏️ نام", callback_data=f"adm:edit:{pid}:name"), B(text="💰 قیمت", callback_data=f"adm:edit:{pid}:price")],
+        [B(text="✏️ نام", callback_data=f"adm:edit:{pid}:name"), B(text="💰 قیمت Stars", callback_data=f"adm:edit:{pid}:price"), B(text="💵 قیمت تومان", callback_data=f"adm:edit:{pid}:toman")],
         [B(text="📊 حجم", callback_data=f"adm:edit:{pid}:traffic"), B(text="⏰ مدت", callback_data=f"adm:edit:{pid}:days")],
         [B(text="📝 توضیحات", callback_data=f"adm:edit:{pid}:desc"), B(text="👥 گروه‌ها", callback_data=f"adm:edit:{pid}:groups")],
         [B(text="🗑️ حذف پلن", callback_data=f"adm:plan_del:{pid}")],
@@ -85,17 +85,19 @@ def order_detail(order: Order, has_sub: bool) -> M:
         rows.append([B(text="🔗 نمایش لینک اشتراک", callback_data=f"adm:suburl:{pid}")])
     if order.status in ("delivery_failed", "paid") and not has_sub and order.telegram_payment_charge_id:
         rows.append([B(text="↩️ بازپرداخت Stars", callback_data=f"adm:refund:{pid}")])
+    if order.payment_method == "wallet" and not has_sub and order.status in ("delivery_failed", "paid"):
+        rows.append([B(text="↩️ بازگشت وجه به کیف پول", callback_data=f"adm:wrefund:{pid}")])
     rows.append([B(text="⬅️ سفارش‌ها", callback_data="adm:orders:0")])
     return M(inline_keyboard=rows)
 
 
-def links_menu() -> M:
+def links_menu(welcome_enabled: bool = True) -> M:
     return M(inline_keyboard=[
-        [B(text="🆘 لینک پشتیبانی", callback_data="adm:set:support_url")],
-        [B(text="📢 لینک کانال", callback_data="adm:set:channel_url")],
+        [B(text="👋 پیام خوش‌آمد", callback_data="adm:set:welcome_message"), B(text="🖼 تصویر خوش‌آمد", callback_data="adm:welcome_image")],
+        [B(text="🔴 غیرفعال‌کردن خوش‌آمد" if welcome_enabled else "🟢 فعال‌کردن خوش‌آمد", callback_data="adm:toggle:welcome_enabled")],
+        [B(text="🆘 پشتیبانی", callback_data="adm:set:support_url"), B(text="📢 لینک کانال", callback_data="adm:set:channel_url")],
+        [B(text="📘 متن آموزش", callback_data="adm:set:tutorial_text"), B(text="📜 متن قوانین", callback_data="adm:set:rules_text")],
         [B(text="📝 توضیحات فروشگاه", callback_data="adm:set:store_description")],
-        [B(text="👋 پیام خوش‌آمد", callback_data="adm:set:welcome_message")],
-        [B(text="📜 متن قوانین", callback_data="adm:set:rules_text")],
         [B(text="⬅️ پنل مدیریت", callback_data="adm:menu")],
     ])
 
